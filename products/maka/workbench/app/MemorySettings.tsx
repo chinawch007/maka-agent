@@ -76,7 +76,7 @@ function MemoryEditor(props: SectionProps) {
       </If>
       <SettingsTextArea
         label={tr('Memory content')}
-        placeholder={tr('Memory content')}
+        placeholder={tr('What should Maka remember?')}
         value={edit().body}
         change={owner.changeBody}
         lines={4}
@@ -87,7 +87,14 @@ function MemoryEditor(props: SectionProps) {
         <SettingsFormFooter
           saveLabel={tr('Save memory')}
           busy={owner.busy()}
-          canSave={!owner.busy() && changed() && !!edit().body.trim() && !('latest' in edit())}
+          canSave={
+            !owner.busy() &&
+            !owner.loading() &&
+            !group.problem() &&
+            changed() &&
+            !!edit().body.trim() &&
+            !('latest' in edit())
+          }
           save={group.save}
           cancel={owner.cancel}
         />
@@ -127,7 +134,7 @@ function MemoryDetails(props: SectionProps) {
           label={tr('Delete memory')}
           tone="danger"
           disabled={busy()}
-          onPress={() => owner.deleting.set(group.kind)}
+          onPress={group.requestDelete}
         />
       </View>
       <If when={group.detailError()}>
@@ -215,7 +222,7 @@ function MemorySection(props: SectionProps) {
   const owner = props.owner;
   const group = props.group;
   const pinned = group.kind === 'always';
-  const disabled = () => owner.busy() || owner.loading() || !owner.enabled();
+  const disabled = () => owner.busy() || owner.loading();
   const waiting = () => disabled() || group.fetching();
   return (
     <SettingsAnchor id={pinned ? 'pinned-memories' : 'automatic-memories'}>
@@ -240,7 +247,7 @@ function MemorySection(props: SectionProps) {
           }
           trailing={<Icon name={group.expanded() ? 'down' : 'right'} color={C.muted} />}
         />
-        <If when={owner.enabled() && group.expanded()}>
+        <If when={group.expanded()}>
           <SettingsSelect
             label={windowSize().width < 360 ? tr('Scope') : tr('Memory scope')}
             choices={owner.choices()}
@@ -261,7 +268,7 @@ function MemorySection(props: SectionProps) {
             <SettingsProblem message={owner.projectsError()} retry={owner.refresh} />
           </If>
           <If when={group.problem()}>
-            <SettingsProblem message={group.problem()} retry={() => void group.load()} />
+            <SettingsProblem message={group.problem()} retry={owner.refresh} />
           </If>
           <If when={group.fetching() && !group.page()}>
             <SettingsSkeleton padded={false} rows={2} />
@@ -379,7 +386,7 @@ export function MemorySettings(props: { owner: MemorySettingsOwner }) {
           disabled={owner.busy()}
           onCancel={() => owner.deleting.set(null)}
           onConfirm={() =>
-            void (owner.deleting() === 'always' ? owner.always : owner.automatic).remove()
+            void (owner.deleting()?.section === 'always' ? owner.always : owner.automatic).remove()
           }
         />
       </If>

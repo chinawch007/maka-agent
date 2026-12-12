@@ -91,7 +91,7 @@ pub struct MemoryEvidencePage {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryResolution {
-    pub session_id: String,
+    pub session_id: Option<String>,
     pub model: crate::contract::ModelSelection,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

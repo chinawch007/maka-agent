@@ -8698,7 +8698,7 @@ export interface AgentChangeMemoryInput_MemoryMetadata {
   temporal: AgentChangeMemoryInput_MemoryTemporal;
 }
 export interface AgentChangeMemoryInput_MemoryResolution {
-  sessionId: string;
+  sessionId?: string | null;
   model: AgentChangeMemoryInput_ModelSelection;
 }
 /**
@@ -9941,7 +9941,7 @@ export interface AgentReconcileMemoriesInput_MemoryMetadata {
   temporal: AgentReconcileMemoriesInput_MemoryTemporal;
 }
 export interface AgentReconcileMemoriesInput_MemoryResolution {
-  sessionId: string;
+  sessionId?: string | null;
   model: AgentReconcileMemoriesInput_ModelSelection;
 }
 /**

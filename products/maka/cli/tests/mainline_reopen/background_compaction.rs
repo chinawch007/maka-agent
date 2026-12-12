@@ -385,27 +385,33 @@ async fn verify_memory_sections(
     assert_eq!(repeated["kind"], "suppressed", "{repeated}");
 
     let replacement = "I prefer teal-covered-input for this project.";
-    let propose = agent(
-        "changeMemory",
-        json!({
-            "scope":scope,"edit":{"kind":"create_always","body":replacement},
-            "resolution":{"sessionId":session,"model":{"connectionId":connection,"modelId":"gpt-4.1"}}
-        }),
-    );
-    let (skipped, ()) = tokio::join!(propose, async {
-        let post = next_post(
-            requests,
-            "compare the suggested pin with the protected memory",
-        )
-        .await;
-        assert!(
-            post.contains(COVERED_INPUT) && post.contains(replacement),
-            "{}",
-            post.body
+    let model = json!({"connectionId":connection,"modelId":"gpt-4.1"});
+    for resolution in [
+        json!({"model":model}),
+        json!({"sessionId":session,"model":model}),
+    ] {
+        let propose = agent(
+            "changeMemory",
+            json!({
+                "scope":scope,"edit":{"kind":"create_always","body":replacement},
+                "resolution":resolution
+            }),
         );
-        post.finish(r#"[[{"relation":"conflict","replacement_quote":null}]]"#);
-    });
-    assert_eq!(skipped, json!({"kind":"skipped_conflict"}));
+        let (skipped, ()) = tokio::join!(propose, async {
+            let post = next_post(
+                requests,
+                "compare the suggested pin with the protected memory",
+            )
+            .await;
+            assert!(
+                post.contains(COVERED_INPUT) && post.contains(replacement),
+                "{}",
+                post.body
+            );
+            post.finish(r#"[[{"relation":"conflict","replacement_quote":null}]]"#);
+        });
+        assert_eq!(skipped, json!({"kind":"skipped_conflict"}));
+    }
     let original = page("always", &Value::Null).await;
     assert_eq!(original["records"][0]["id"], extracted["id"]);
     assert_eq!(original["records"][0]["revision"], promoted["revision"]);

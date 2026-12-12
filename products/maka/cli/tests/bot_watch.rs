@@ -1045,6 +1045,17 @@ async fn bot_controls_existing_sessions_tools_and_prompt() {
     .await;
     assert_eq!(enabled["kind"], "committed", "{enabled}");
 
+    let disabled = call(
+        &client,
+        "agent",
+        "setAutomaticMemory",
+        json!({ "sessionId": bot, "enabled": false }),
+        Attachments::new(),
+    )
+    .await;
+    assert_eq!(disabled["enabled"], false, "{disabled}");
+    assert_eq!(disabled["epoch"], 0, "{disabled}");
+
     // Bot is eligible for automatic memory controls.
     let auto_mem = call(
         &client,

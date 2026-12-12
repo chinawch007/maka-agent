@@ -616,9 +616,9 @@ pub const MIGRATIONS: &[maka_event_log::migration::Migration] = &[
         data: Some(migrate_v96::migrate_artifact_media_kinds),
     },
     maka_event_log::migration::Migration {
-        version: 97,
+        version: 98,
         description: "discard unresolved memory candidates and update automatic extraction receipts",
-        sql: include_str!("../migrations/0097_retire_pending_memories.sql"),
+        sql: include_str!("../migrations/0098_retire_pending_memories.sql"),
         configure: None,
         data: None,
     },

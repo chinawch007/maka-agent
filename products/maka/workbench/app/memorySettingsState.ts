@@ -22,8 +22,8 @@ import type { Host, Input, Output } from './host';
 import type {
   AgentProject,
   AgentProjectCursor,
-  AgentSessionPosition,
 } from '../../../../packages/plugin-sdk/src/generated/runtime';
+import { sameValue } from '../../../../plugins/shared/value';
 import { tr } from './locale';
 import { createSettingsDiscard } from './settingsDiscard';
 import { settingsRejection, type SettingsOperations } from './settingsOperations';
@@ -38,6 +38,7 @@ type RecordData = Page['records'][number];
 type Preferences = Output<'settings', 'assistantPreferences'>;
 type Draft = {
   section: Section;
+  scope: Scope;
   original: RecordData | null;
   body: string;
   latest?: RecordData | null;
@@ -68,45 +69,10 @@ async function projectsForMemory(host: Host) {
   return projects;
 }
 
-async function resolutionContext(host: Host, scope: Scope): Promise<Change['resolution']> {
-  const bot = await host.query('agent', 'botOutbox', { limit: 0 });
-  let position: AgentSessionPosition = { kind: 'start' };
-  let models: Output<'settings', 'models'> | undefined;
-  for (;;) {
-    const page: Output<'agent', 'list'> = await host.query('agent', 'list', {
-      kind: 'agent',
-      filter: 'all',
-      rootsOnly: true,
-      position,
-      scope:
-        scope.kind === 'registered_project'
-          ? { kind: 'project', projectId: scope.projectId }
-          : { kind: 'all' },
-    });
-    for (const session of page.sessions) {
-      if (
-        session.incognito ||
-        session.archived ||
-        session.parentSessionId ||
-        session.tools ||
-        session.id === bot.sessionId
-      )
-        continue;
-      if (session.backend?.kind === 'model') {
-        const { connectionId, modelId, serviceTier } = session.backend;
-        return { sessionId: session.id, model: { connectionId, modelId, serviceTier } };
-      }
-      if (!session.backend) {
-        models ??= await host.query('settings', 'models', { kind: 'start' });
-        if (models.kind === 'ready' && models.defaultModel.kind === 'ready')
-          return { sessionId: session.id, model: models.defaultModel.choice.selection };
-      }
-    }
-    if (!page.after) return null;
-    if (position.kind === 'after' && position.cursor === page.after)
-      throw new UiError('Conversation paging did not advance. Refresh to continue.');
-    position = { kind: 'after', revision: page.revision, cursor: page.after };
-  }
+async function resolutionContext(host: Host): Promise<Change['resolution']> {
+  const models = await host.query('settings', 'models', { kind: 'start' });
+  if (models.kind !== 'ready' || models.defaultModel.kind !== 'ready') return null;
+  return { model: models.defaultModel.choice.selection };
 }
 
 export function createMemorySettings(
@@ -119,14 +85,16 @@ export function createMemorySettings(
   const loading = signal(false);
   const projectsError = createText();
   const draft = signal<Draft | null>(null);
-  const deleting = signal<Section | null>(null);
-  const discard = createSettingsDiscard(
-    () => {
-      const edit = draft();
-      return !!edit && edit.body !== (edit.original?.body ?? '');
-    },
-    () => draft.set(null),
-  );
+  const deleting = signal<{
+    section: Section;
+    scope: Scope;
+    id: RecordData['id'];
+    revision: RecordData['revision'];
+  } | null>(null);
+  const discard = createSettingsDiscard(() => {
+    const edit = draft();
+    return !!edit && edit.body !== (edit.original?.body ?? '');
+  }, cancel);
   const enabled = () => !!(preferences()?.memory.enabled && preferences()?.memory.agentReadEnabled);
   const busy = () =>
     operations.busy() || !operations.pendingKnown() || operations.pending().length > 0;
@@ -140,9 +108,17 @@ export function createMemorySettings(
     })),
   ];
   let generation = 0;
+  function cancel() {
+    const edit = draft();
+    draft.set(null);
+    if (edit) {
+      const group = edit.section === 'always' ? always : automatic;
+      if (group.resetMissingProject()) void group.load();
+    }
+  }
   const leave = (next: () => void) =>
     discard.leave(() => {
-      draft.set(null);
+      cancel();
       next();
     });
 
@@ -166,7 +142,11 @@ export function createMemorySettings(
       if (!projectId()) return { kind: 'personal' };
       const project = projects().find((item) => item.reference.id === projectId());
       if (!project?.available || !project.path) throw new UiError('Projects are unavailable.');
-      return { kind: 'registered_project', projectId: project.reference.id, path: project.path };
+      return {
+        kind: 'registered_project',
+        projectId: project.reference.id,
+        path: project.path,
+      };
     }
     function clearDetail() {
       detailRequest++;
@@ -185,8 +165,23 @@ export function createMemorySettings(
       clearDetail();
     }
 
+    function resetMissingProject() {
+      if (
+        !projectId() ||
+        projectsError() ||
+        editing() ||
+        projects().some((item) => item.reference.id === projectId())
+      )
+        return false;
+      if (deleting()?.section === kind) deleting.set(null);
+      projectId.set('');
+      cursors.set([]);
+      page.set(null);
+      clearDetail();
+      return true;
+    }
     async function load(stack = cursors()): Promise<void> {
-      if (!expanded() || !enabled() || !active()) return;
+      if (!expanded() || !active()) return;
       const current = ++request;
       fetching.set(true);
       problem.set('');
@@ -225,7 +220,11 @@ export function createMemorySettings(
       try {
         const input = { scope: scope(), id: item.id };
         if (data === 'history') {
-          const result = await host.query('agent', 'memoryHistory', { ...input, after, limit: 5 });
+          const result = await host.query('agent', 'memoryHistory', {
+            ...input,
+            after,
+            limit: 5,
+          });
           if (current === detailRequest)
             versions.set(
               after == null
@@ -273,7 +272,12 @@ export function createMemorySettings(
     }
     function beginEdit(original: RecordData | null) {
       if (!original) clearDetail();
-      draft.set({ section: kind, original, body: original?.body ?? '' });
+      draft.set({
+        section: kind,
+        scope: scope(),
+        original,
+        body: original?.body ?? '',
+      });
     }
 
     async function finish(result: Result, success: Parameters<typeof message>[0]) {
@@ -305,7 +309,7 @@ export function createMemorySettings(
         case 'retryable':
           if (result.reason.includes('requires resolution.'))
             throw new UiError(
-              'Could not verify duplicate memories. Open a conversation with a model and try again.',
+              'Could not verify duplicate memories. Choose a default model and try again.',
             );
           throw new Error(result.reason);
         case 'skipped_conflict':
@@ -316,15 +320,22 @@ export function createMemorySettings(
       clearDetail();
       await Promise.all([always.load(), automatic.load()]);
     }
-    function change(edit: Change['edit'], success: Parameters<typeof message>[0]) {
+    function change(edit: Change['edit'], success: Parameters<typeof message>[0], target?: Scope) {
       return operations.run(async () => {
-        const input: Change = { scope: scope(), edit };
+        const current = scope();
+        if (target && !sameValue(target, current)) throw new UiError('Projects are unavailable.');
+        const input: Change = { scope: target ?? current, edit };
         try {
           let result = await operations.mutate('agent', 'changeMemory', input);
           if (result.kind === 'retryable' && result.reason.includes('requires resolution.')) {
-            const resolution = await resolutionContext(host, input.scope);
+            if (!enabled())
+              throw new UiError('Enable memory to check for duplicates with the default model.');
+            const resolution = await resolutionContext(host);
             if (resolution)
-              result = await operations.mutate('agent', 'changeMemory', { ...input, resolution });
+              result = await operations.mutate('agent', 'changeMemory', {
+                ...input,
+                resolution,
+              });
           }
           await finish(result, success);
         } catch (reason) {
@@ -348,12 +359,13 @@ export function createMemorySettings(
       detailError,
       editing,
       close,
+      resetMissingProject,
       load,
       pageNumber: () => cursors().length + 1,
       toggle: () =>
         leave(() => {
           if (expanded()) close();
-          else if (enabled()) {
+          else {
             expanded.set(true);
             void load([]);
           }
@@ -390,6 +402,7 @@ export function createMemorySettings(
               }
             : { kind: kind === 'always' ? 'create_always' : 'create', body },
           'Memory saved.',
+          edit.scope,
         );
       },
       togglePin: () => {
@@ -405,14 +418,25 @@ export function createMemorySettings(
             kind === 'always' ? 'Memory unpinned.' : 'Memory pinned.',
           );
       },
-      remove: () => {
-        deleting.set(null);
+      requestDelete: () => {
         const item = selected();
         if (item)
-          return change(
-            { kind: 'delete', id: item.id, expectedRevision: item.revision },
-            'Memory deleted.',
-          );
+          deleting.set({
+            section: kind,
+            scope: scope(),
+            id: item.id,
+            revision: item.revision,
+          });
+      },
+      remove: () => {
+        const item = deleting();
+        if (item?.section !== kind) return;
+        deleting.set(null);
+        return change(
+          { kind: 'delete', id: item.id, expectedRevision: item.revision },
+          'Memory deleted.',
+          item.scope,
+        );
       },
       history: () => {
         const item = selected();
@@ -444,15 +468,13 @@ export function createMemorySettings(
       const next = await host.query('settings', 'assistantPreferences', {});
       if (current !== generation) return;
       preferences.set(next);
-      if (!enabled()) {
-        closeAll();
-        return;
-      }
       projectsError.set('');
       try {
         const items = await projectsForMemory(host);
         if (current !== generation) return;
         projects.set(items);
+        always.resetMissingProject();
+        automatic.resetMissingProject();
       } catch (reason) {
         if (current !== generation) return;
         projectsError.set(errorText(reason, 'Projects are unavailable.'));
@@ -468,30 +490,28 @@ export function createMemorySettings(
     const before = preferences();
     if (!before || busy() || loading()) return;
     const on = !enabled();
-    leave(
-      () =>
-        void operations.run(async () => {
-          const result: Output<'settings', 'updateAssistantPreferences'> = await operations.mutate(
-            'settings',
-            'updateAssistantPreferences',
-            {
-              expectedRevision: before.revision,
-              mutation: { kind: 'memory', value: { enabled: on, agentReadEnabled: on } },
-            },
-          );
-          if (result.kind === 'committed') {
-            preferences.set({
-              revision: result.revision,
-              memory: { enabled: on, agentReadEnabled: on },
-            });
-            if (!on) closeAll();
-            else await refresh();
-            return;
-          }
-          if (result.kind === 'revision_conflict') await refresh();
-          throw settingsRejection(result);
-        }),
-    );
+    void operations.run(async () => {
+      const result: Output<'settings', 'updateAssistantPreferences'> = await operations.mutate(
+        'settings',
+        'updateAssistantPreferences',
+        {
+          expectedRevision: before.revision,
+          mutation: {
+            kind: 'memory',
+            value: { enabled: on, agentReadEnabled: on },
+          },
+        },
+      );
+      if (result.kind === 'committed') {
+        preferences.set({
+          revision: result.revision,
+          memory: { enabled: on, agentReadEnabled: on },
+        });
+        return;
+      }
+      if (result.kind === 'revision_conflict') await refresh();
+      throw settingsRejection(result);
+    });
   }
   return {
     always,
@@ -513,9 +533,14 @@ export function createMemorySettings(
     review: () => {
       const edit = draft();
       if (!edit?.latest) return;
-      draft.set({ section: edit.section, original: edit.latest, body: edit.body });
+      draft.set({
+        section: edit.section,
+        scope: edit.scope,
+        original: edit.latest,
+        body: edit.body,
+      });
     },
-    cancel: () => draft.set(null),
+    cancel,
     activate: () => void refresh(),
     refresh,
     deactivate: () => {
@@ -536,7 +561,7 @@ export function createMemorySettings(
       }
       if (discard.back()) return false;
       if (draft()) {
-        draft.set(null);
+        cancel();
         return false;
       }
       return true;

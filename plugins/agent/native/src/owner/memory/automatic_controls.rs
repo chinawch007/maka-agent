@@ -137,6 +137,17 @@ impl Owner {
         Ok((project.location == grant.project).then_some(original))
     }
 
+    async fn can_inherit_automatic_memory(&self, session: &str) -> Result<bool, String> {
+        if self.store.checkpoint_execution().is_some() {
+            return Ok(false);
+        }
+        if !self.settings.bot {
+            return Ok(true);
+        }
+        self.bot.load().await.map_err(|e| e.to_string())?;
+        Ok(!self.bot.is(session))
+    }
+
     pub(crate) async fn automatic_memory(
         self: &Arc<Self>,
         input: AutomaticMemoryRead,
@@ -160,9 +171,8 @@ impl Owner {
             .await
             .map_err(|e| e.to_string())?;
         status.enabled &= enabled && self.store.checkpoint_execution().is_none();
-        if status.enabled && project.is_none() && self.settings.bot {
-            self.bot.load().await.map_err(|e| e.to_string())?;
-            status.enabled = !self.bot.is(&input.session_id);
+        if status.enabled && project.is_none() {
+            status.enabled = self.can_inherit_automatic_memory(&input.session_id).await?;
         }
         if status.enabled {
             status.enabled = match self
@@ -214,18 +224,34 @@ impl Owner {
                 .await?;
             automatic::Selection::Enable(project.location, session.configuration.permission_basis())
         } else {
-            let (_, existing) = writer
+            let (room, existing) = writer
                 .query(automatic::SendState {
                     owner: self.run_owner(),
                     session: input.session_id.clone(),
                 })
                 .await
                 .map_err(|e| e.to_string())?;
-            let initial = if existing.is_none() {
-                let project = self
+            let initial = if existing.is_none()
+                && !room
+                && self.can_inherit_automatic_memory(&input.session_id).await?
+            {
+                match self
                     .project_memory_scope(&input.session_id, &session.configuration)
-                    .await?;
-                Some((project.location, session.configuration.permission_basis()))
+                    .await
+                {
+                    Ok(project) => {
+                        Some((project.location, session.configuration.permission_basis()))
+                    }
+                    Err(error)
+                        if matches!(
+                            error.as_str(),
+                            "agent_workspace_unavailable" | "agent_memory_workspace_changed"
+                        ) =>
+                    {
+                        None
+                    }
+                    Err(error) => return Err(error),
+                }
             } else {
                 None
             };

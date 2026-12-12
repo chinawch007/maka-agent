@@ -1011,7 +1011,7 @@ fn verify_sqlite_integrity_and_migrations(root: &Path) -> BTreeMap<String, Vec<i
                     |row| row.get(0),
                 )
                 .unwrap();
-            if has_runs > 0 && versions.contains(&97) {
+            if has_runs > 0 && versions.contains(&98) {
                 let retired: bool = conn
                     .query_row(
                         "SELECT EXISTS(SELECT 1 FROM agent_memories WHERE state='unresolved')
@@ -3588,7 +3588,7 @@ async fn verify_capsule(bin: &Path, capsule_dir: &Path) {
             Attachments::new(),
         )
         .await;
-        let global_memory_policy = manifest.migrations["configuration-rust.sqlite"].contains(&12);
+        let global_memory_policy = manifest.migrations["configuration-rust.sqlite"].contains(&98);
         assert_eq!(prefs["memory"]["enabled"], global_memory_policy, "{prefs}");
         assert_eq!(prefs["memory"]["agentReadEnabled"], global_memory_policy, "{prefs}");
         assert_eq!(
@@ -5392,7 +5392,7 @@ async fn verify_capsule(bin: &Path, capsule_dir: &Path) {
         // Post-upgrade SQLite integrity and monotonic migration check.
         let upgraded_migrations = verify_sqlite_integrity_and_migrations(&dirs.root);
         assert!(
-            upgraded_migrations["runtime-rust.sqlite"].contains(&97),
+            upgraded_migrations["runtime-rust.sqlite"].contains(&98),
             "cold startup must retire pending memory candidates",
         );
         assert!(
@@ -5400,7 +5400,7 @@ async fn verify_capsule(bin: &Path, capsule_dir: &Path) {
             "cold startup must apply the unified Settings migration",
         );
         assert!(
-            upgraded_migrations["configuration-rust.sqlite"].contains(&12),
+            upgraded_migrations["configuration-rust.sqlite"].contains(&98),
             "cold startup must migrate global memory consent",
         );
         assert!(

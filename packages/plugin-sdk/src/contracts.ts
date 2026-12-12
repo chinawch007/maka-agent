@@ -4796,14 +4796,14 @@ export const contracts: {
                 type: 'object',
                 properties: {
                   sessionId: {
-                    type: 'string',
+                    type: ['string', 'null'],
                   },
                   model: {
                     $ref: '#/$defs/ModelSelection',
                   },
                 },
                 additionalProperties: false,
-                required: ['sessionId', 'model'],
+                required: ['model'],
               },
               ModelSelection: {
                 description:
@@ -45031,14 +45031,14 @@ export const contracts: {
                 type: 'object',
                 properties: {
                   sessionId: {
-                    type: 'string',
+                    type: ['string', 'null'],
                   },
                   model: {
                     $ref: '#/$defs/ModelSelection',
                   },
                 },
                 additionalProperties: false,
-                required: ['sessionId', 'model'],
+                required: ['model'],
               },
               ModelSelection: {
                 description:

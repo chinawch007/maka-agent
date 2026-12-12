@@ -504,6 +504,39 @@ fn check_reopened_coverage(warm: bool) {
 }
 
 #[test]
+fn disabling_without_an_inheritable_session_is_idempotent() {
+    let db = open_database(std::path::Path::new(":memory:"));
+    let (_, spec) = admit_message(&db, false);
+    let disable = |initial| Set {
+        owner: spec.owner.clone(),
+        session: spec.session_id.clone(),
+        master_epoch: 1,
+        selection: Selection::Disable(initial),
+        authority: std::sync::Arc::new(()),
+    };
+    let unavailable = disable(None).execute(&db).unwrap();
+    assert!(!unavailable.value.enabled && !unavailable.changed);
+    for patch in [
+        json!({"tools":[]}),
+        json!({"tools":null,"backend":{"kind":"executor"}}),
+        json!({"backend":{"kind":"model"},"incognito":true}),
+    ] {
+        db.execute(
+            "UPDATE session_control SET configuration=json_patch(configuration,?1) WHERE id=?2",
+            params![patch.to_string(), spec.session_id],
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let result = disable(Some(("project".into(), spec.permission_basis)))
+                .execute(&db)
+                .unwrap();
+            assert!(!result.value.enabled && !result.changed);
+            assert_eq!(result.value.epoch, 0);
+        }
+    }
+}
+
+#[test]
 fn global_grants_fence_old_history_and_a_concurrent_session_opt_out() {
     let temp = tempfile::tempdir().unwrap();
     let db = open_database(&temp.path().join("state.sqlite"));
@@ -794,7 +827,7 @@ fn legacy_memory_conflicts_are_removed_without_losing_other_extraction_results()
     let old: Vec<_> = migrations
         .iter()
         .copied()
-        .filter(|m| m.version < 97)
+        .filter(|m| m.version < 98)
         .collect();
     migration::run(&db, &old).unwrap();
     let (_, spec) = admit_message(&db, true);
@@ -882,6 +915,94 @@ fn legacy_memory_conflicts_are_removed_without_losing_other_extraction_results()
         ),
         1
     );
+}
+
+#[test]
+fn skipped_manual_conflicts_can_be_retried_after_deleting_the_original() {
+    use crate::memory::{
+        Scope, ScopeBinding,
+        resolution::{Commit, Inspect, Judgment, Relation, SingleCommit},
+    };
+    use maka_agent_facts::memory::{MemoryEdit, MemoryWrite};
+
+    let db = open_database(std::path::Path::new(":memory:"));
+    let scope = Scope {
+        namespace: "settings".into(),
+        location: "personal".into(),
+        binding: ScopeBinding::Personal,
+    };
+    let change = |edit, relation: Relation| {
+        let writes = vec![MemoryWrite {
+            edit,
+            evidence: None,
+        }];
+        let snapshot = Inspect {
+            scope: scope.clone(),
+            writes: writes.clone(),
+        }
+        .execute(&db)
+        .unwrap();
+        let decisions = snapshot.deterministic(&writes).unwrap_or_else(|| {
+            vec![vec![
+                Judgment {
+                    relation,
+                    replacement_quote: None
+                };
+                snapshot.candidates.len()
+            ]]
+        });
+        SingleCommit(Commit {
+            scope: scope.clone(),
+            source_scopes: vec![],
+            writes,
+            snapshot,
+            decisions,
+            operation: Uuid::new_v4(),
+            at: 1,
+        })
+        .execute(&db)
+        .unwrap()
+        .value
+    };
+    let pin = |body: &str| MemoryEdit::CreateAlways {
+        body: body.into(),
+        metadata: Default::default(),
+    };
+    let original = "Use short review notes.";
+    let replacement = "Use detailed review notes.";
+    let MemoryResult::Saved { id, revision } = change(pin(original), Relation::Independent) else {
+        panic!()
+    };
+    for _ in 0..2 {
+        assert!(matches!(
+            change(pin(replacement), Relation::Conflict),
+            MemoryResult::SkippedConflict
+        ));
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM agent_memories", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert!(matches!(
+        change(
+            MemoryEdit::Delete {
+                id,
+                expected_revision: revision
+            },
+            Relation::Independent
+        ),
+        MemoryResult::Deleted { .. }
+    ));
+    assert!(matches!(
+        change(pin(replacement), Relation::Independent),
+        MemoryResult::Saved { .. }
+    ));
+    assert!(matches!(
+        change(pin(original), Relation::Independent),
+        MemoryResult::Suppressed
+    ));
 }
 
 #[test]

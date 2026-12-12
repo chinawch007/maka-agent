@@ -345,8 +345,11 @@ impl Statement for Set {
         if let Selection::Disable(initial) = &self.selection {
             if let Some((project, basis)) = initial
                 && current.is_none()
+                && eligible_session(c, &self.owner, &self.session, backend)?
             {
-                check_binding(c, &self.owner, &self.session, *basis, backend)?;
+                if current_basis(c, &self.session)? != Some(*basis) {
+                    return Err(invalid("automatic memory session permission changed"));
+                }
                 c.prepare_cached(
                     "INSERT INTO agent_memory_automatic_sessions(owner,session,enabled,epoch,master_epoch,enabled_after,settled_through,project,permission_basis)
                      VALUES(?1,?2,0,1,?3,0,0,?4,?5)"
@@ -397,8 +400,12 @@ impl Statement for Set {
         } else {
             Notification::NONE
         };
+        let (mut value, _) = status.read(c, backend)?;
+        if matches!(self.selection, Selection::Disable(_)) {
+            value.enabled = false;
+        }
         Ok(Prepared {
-            value: status.read(c, backend)?.0,
+            value,
             changed,
             notification,
         })
