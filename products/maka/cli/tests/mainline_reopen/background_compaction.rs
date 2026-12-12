@@ -392,7 +392,7 @@ async fn verify_memory_sections(
             "resolution":{"sessionId":session,"model":{"connectionId":connection,"modelId":"gpt-4.1"}}
         }),
     );
-    let (pending, ()) = tokio::join!(propose, async {
+    let (skipped, ()) = tokio::join!(propose, async {
         let post = next_post(
             requests,
             "compare the suggested pin with the protected memory",
@@ -405,29 +405,21 @@ async fn verify_memory_sections(
         );
         post.finish(r#"[[{"relation":"conflict","replacement_quote":null}]]"#);
     });
-    assert_eq!(pending["kind"], "unresolved", "{pending}");
-    let review = agent(
-        "pendingMemoryTargets",
-        json!({"scope":scope,"id":pending["id"]}),
-    )
-    .await;
-    assert_eq!(review["canAccept"], true, "{review}");
+    assert_eq!(skipped, json!({"kind":"skipped_conflict"}));
     let original = page("always", &Value::Null).await;
-    assert_eq!(original["records"], review["targets"], "{original}");
+    assert_eq!(original["records"][0]["id"], extracted["id"]);
+    assert_eq!(original["records"][0]["revision"], promoted["revision"]);
     assert_eq!(original["records"][0]["body"], COVERED_INPUT);
     assert!(original["next"].is_null(), "{original}");
     assert_eq!(page("automatic", &Value::Null).await["records"], json!([]));
-    let accepted = agent("resolvePendingMemory", json!({
-        "scope":scope,"id":pending["id"],"expectedRevision":pending["revision"],
-        "decision":{"kind":"accept","targetId":extracted["id"],"expectedTargetRevision":promoted["revision"]}
-    })).await;
-    assert_eq!(accepted["kind"], "saved", "{accepted}");
+    let corrected = edit(json!({"kind":"correct","id":extracted["id"],
+        "expectedRevision":promoted["revision"],"body":replacement}))
+    .await;
+    assert_eq!(corrected["kind"], "saved", "{corrected}");
     let current = page("always", &Value::Null).await;
     assert_eq!(current["records"][0]["id"], extracted["id"], "{current}");
     assert_eq!(current["records"][0]["body"], replacement);
     assert!(current["next"].is_null(), "{current}");
-    let remaining = agent("pendingMemories", json!({"scope":scope,"limit":1})).await;
-    assert_eq!(remaining["records"], json!([]), "{remaining}");
 }
 
 async fn verify_cross_run_cut(

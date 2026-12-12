@@ -342,56 +342,6 @@ impl Owner {
         })
         .await
     }
-    pub(crate) async fn pending_memory_targets(
-        self: &Arc<Self>,
-        input: MemoryRead,
-        call: &Scope,
-    ) -> Result<PendingMemoryTargets, String> {
-        management(call)?;
-        self.resource_work(call, move |owner, call| {
-            Box::pin(async move {
-                let scope = owner.memory_scope(input.scope).await?;
-                owner
-                    .memory_data(&call)?
-                    .query(stored::pending::Targets {
-                        scope,
-                        id: input.id,
-                    })
-                    .await
-                    .map_err(|e| e.to_string())
-            })
-        })
-        .await
-    }
-
-    pub(crate) async fn resolve_pending_memory(
-        self: &Arc<Self>,
-        input: ResolvePendingMemory,
-        operation: &RecoveryRef,
-        call: &Scope,
-    ) -> Result<NativeMutation<MemoryResult>, String> {
-        management(call)?;
-        let operation = operation.operation;
-        self.resource_work(call, move |owner, call| {
-            Box::pin(async move {
-                let resolution = stored::pending::Resolve {
-                    scope: owner.memory_scope(input.scope).await?,
-                    id: input.id,
-                    expected_revision: input.expected_revision,
-                    decision: input.decision,
-                    operation,
-                    at: i64::try_from(now()).map_err(|e| e.to_string())?,
-                };
-                let change = owner
-                    .memory_data(&call)?
-                    .prepare_result(|_| Ok(resolution))
-                    .map_err(|e| e.to_string())?;
-                Ok(NativeMutation::Computed { change })
-            })
-        })
-        .await
-    }
-
     pub(crate) async fn memory_evidence(
         self: &Arc<Self>,
         input: MemoryEvidenceRead,
@@ -608,16 +558,6 @@ impl Owner {
     ) -> Result<MemoryPage, String> {
         self.memory_read_access(scope, &input.scope).await?;
         self.memory_records_page(input, stored::PageFilter::Active, scope)
-            .await
-    }
-
-    pub(crate) async fn pending_memories(
-        self: &Arc<Self>,
-        input: MemoriesRead,
-        scope: &Scope,
-    ) -> Result<MemoryPage, String> {
-        management(scope)?;
-        self.memory_records_page(input, stored::PageFilter::Pending, scope)
             .await
     }
 

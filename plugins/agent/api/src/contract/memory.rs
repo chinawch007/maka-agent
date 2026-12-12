@@ -28,15 +28,6 @@ pub struct MemoryRead {
     pub id: MemoryId,
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ResolvePendingMemory {
-    pub scope: MemoryScope,
-    pub id: MemoryId,
-    pub expected_revision: MemoryRevision,
-    pub decision: PendingMemoryDecision,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoriesRead {

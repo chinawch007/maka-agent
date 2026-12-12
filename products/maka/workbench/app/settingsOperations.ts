@@ -321,7 +321,6 @@ export function createSettingsOperations(host: Host) {
                   'saveRole',
                   'deleteRole',
                   'changeMemory',
-                  'resolvePendingMemory',
                 ].includes(original.method)
               ) {
                 // Editors preserve their drafts when an original receipt reports a conflict.

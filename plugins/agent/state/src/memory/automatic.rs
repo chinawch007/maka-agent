@@ -1233,7 +1233,6 @@ impl Statement for WorkCommit {
                     MemoryResult::Created { .. }
                         | MemoryResult::Revised { .. }
                         | MemoryResult::EvidenceAdded { .. }
-                        | MemoryResult::Unresolved { .. }
                 )
             });
             settle(

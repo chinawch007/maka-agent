@@ -45,6 +45,12 @@ type Draft = {
 type Project = Pick<AgentProject, 'reference' | 'path' | 'name' | 'available'>;
 const pageSize = 6;
 
+function memoryConflict() {
+  return new UiError(
+    'This conflicts with an existing memory. Edit that memory or revise this text.',
+  );
+}
+
 async function projectsForMemory(host: Host) {
   const projects: Project[] = [];
   let cursor: AgentProjectCursor | null = null;
@@ -302,8 +308,8 @@ export function createMemorySettings(
               'Could not verify duplicate memories. Open a conversation with a model and try again.',
             );
           throw new Error(result.reason);
-        case 'unresolved':
-          throw new UiError('This change was not applied. Edit the text and try again.');
+        case 'skipped_conflict':
+          throw memoryConflict();
       }
       operations.notice.set(message(success));
       draft.set(null);
@@ -539,6 +545,7 @@ export function createMemorySettings(
     async recovered(value: unknown) {
       if (!active()) return;
       if (value && typeof value === 'object' && 'kind' in value) {
+        if (value.kind === 'skipped_conflict') throw memoryConflict();
         if (value.kind === 'saved' || value.kind === 'evidence_added') draft.set(null);
       }
       await refresh();

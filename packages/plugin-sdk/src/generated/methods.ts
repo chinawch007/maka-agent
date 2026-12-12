@@ -233,9 +233,7 @@ export type AgentAutomaticMemoryOutput_MemoryResult =
       revision: number;
     }
   | {
-      kind: 'unresolved';
-      id: string;
-      revision: number;
+      kind: 'skipped_conflict';
     }
   | {
       kind: 'retryable';
@@ -930,9 +928,7 @@ export type AgentExtractMemoriesOutput_MemoryResult =
       revision: number;
     }
   | {
-      kind: 'unresolved';
-      id: string;
-      revision: number;
+      kind: 'skipped_conflict';
     }
   | {
       kind: 'retryable';
@@ -1407,7 +1403,7 @@ export type AgentLoadedHistoryCheckpointToolImageInput_HistoryRowAddress =
 export type AgentLoadedHistoryCheckpointToolImageInput_FactId = string;
 export type AgentLoadedHistoryCheckpointToolImageInput_RunId = string;
 export type AgentMemoriesOutput_MemoryMode = 'auto_recall' | 'user_recall' | 'user_always';
-export type AgentMemoriesOutput_MemoryState = 'active' | 'unresolved' | 'suppressed';
+export type AgentMemoriesOutput_MemoryState = 'active' | 'suppressed';
 export type AgentMemoriesOutput_MemoryKind = 'unspecified' | 'fact' | 'preference' | 'instruction';
 export type AgentMemoriesOutput_MemoryStatement =
   | 'unspecified'
@@ -1427,7 +1423,7 @@ export type AgentMemoriesOutput_MemoryTemporal =
       end?: number | null;
     };
 export type AgentMemoryOutput_MemoryMode = 'auto_recall' | 'user_recall' | 'user_always';
-export type AgentMemoryOutput_MemoryState = 'active' | 'unresolved' | 'suppressed';
+export type AgentMemoryOutput_MemoryState = 'active' | 'suppressed';
 export type AgentMemoryOutput_MemoryKind = 'unspecified' | 'fact' | 'preference' | 'instruction';
 export type AgentMemoryOutput_MemoryStatement =
   | 'unspecified'
@@ -1508,7 +1504,7 @@ export type AgentMemorySectionInput_MemoryScope =
     };
 export type AgentMemorySectionInput_MemorySection = 'always' | 'automatic';
 export type AgentMemorySectionOutput_MemoryMode = 'auto_recall' | 'user_recall' | 'user_always';
-export type AgentMemorySectionOutput_MemoryState = 'active' | 'unresolved' | 'suppressed';
+export type AgentMemorySectionOutput_MemoryState = 'active' | 'suppressed';
 export type AgentMemorySectionOutput_MemoryKind =
   | 'unspecified'
   | 'fact'
@@ -1535,57 +1531,6 @@ export type AgentOpenBotOutput_AgentBotRejection =
   | 'disabled'
   | 'creation_rejected'
   | 'no_workspace';
-export type AgentPendingMemoriesOutput_MemoryMode = 'auto_recall' | 'user_recall' | 'user_always';
-export type AgentPendingMemoriesOutput_MemoryState = 'active' | 'unresolved' | 'suppressed';
-export type AgentPendingMemoriesOutput_MemoryKind =
-  | 'unspecified'
-  | 'fact'
-  | 'preference'
-  | 'instruction';
-export type AgentPendingMemoriesOutput_MemoryStatement =
-  | 'unspecified'
-  | 'assertion'
-  | 'preference'
-  | 'intention';
-export type AgentPendingMemoriesOutput_MemoryTemporal =
-  | {
-      kind: 'unspecified';
-    }
-  | {
-      kind: 'timeless';
-    }
-  | {
-      kind: 'interval';
-      start: number;
-      end?: number | null;
-    };
-export type AgentPendingMemoryTargetsOutput_MemoryMode =
-  | 'auto_recall'
-  | 'user_recall'
-  | 'user_always';
-export type AgentPendingMemoryTargetsOutput_MemoryState = 'active' | 'unresolved' | 'suppressed';
-export type AgentPendingMemoryTargetsOutput_MemoryKind =
-  | 'unspecified'
-  | 'fact'
-  | 'preference'
-  | 'instruction';
-export type AgentPendingMemoryTargetsOutput_MemoryStatement =
-  | 'unspecified'
-  | 'assertion'
-  | 'preference'
-  | 'intention';
-export type AgentPendingMemoryTargetsOutput_MemoryTemporal =
-  | {
-      kind: 'unspecified';
-    }
-  | {
-      kind: 'timeless';
-    }
-  | {
-      kind: 'interval';
-      start: number;
-      end?: number | null;
-    };
 export type AgentPredictNextMessageInput_AgentPredictionTrigger = 'live' | 'catch_up';
 export type AgentPrepareCheckpointOutput_AgentCheckpointWorkspaceConsistency =
   | 'caller_confirmed_quiescent'
@@ -1919,9 +1864,7 @@ export type AgentReconcileMemoriesOutput_MemoryResult =
       revision: number;
     }
   | {
-      kind: 'unresolved';
-      id: string;
-      revision: number;
+      kind: 'skipped_conflict';
     }
   | {
       kind: 'retryable';
@@ -1969,9 +1912,7 @@ export type AgentRememberConversationOutput_MemoryResult =
       revision: number;
     }
   | {
-      kind: 'unresolved';
-      id: string;
-      revision: number;
+      kind: 'skipped_conflict';
     }
   | {
       kind: 'retryable';
@@ -2031,28 +1972,6 @@ export type AgentRequestSystemPermissionOutput_ClosureReason =
 export type AgentRequestSystemPermissionOutput_SystemPermissionGrant =
   | 'accessibility'
   | 'screen_recording';
-export type AgentResolvePendingMemoryInput_MemoryScope =
-  | {
-      kind: 'personal';
-    }
-  | {
-      kind: 'project';
-      sessionId: string;
-    }
-  | {
-      kind: 'registered_project';
-      projectId: string;
-      path: string;
-    };
-export type AgentResolvePendingMemoryInput_PendingMemoryDecision =
-  | {
-      kind: 'accept';
-      targetId: string;
-      expectedTargetRevision: number;
-    }
-  | {
-      kind: 'ignore';
-    };
 /**
  * A file selected for reading. Only workspace paths are accepted by editing APIs.
  */
@@ -3838,9 +3757,7 @@ export type AgentSetAutomaticMemoryOutput_MemoryResult =
       revision: number;
     }
   | {
-      kind: 'unresolved';
-      id: string;
-      revision: number;
+      kind: 'skipped_conflict';
     }
   | {
       kind: 'retryable';
@@ -4628,9 +4545,7 @@ export interface ServiceMethods {
             revision: number;
           }
         | {
-            kind: 'unresolved';
-            id: string;
-            revision: number;
+            kind: 'skipped_conflict';
           }
         | {
             kind: 'retryable';
@@ -5732,29 +5647,6 @@ export interface ServiceMethods {
       input: Runtime.AgentSessionRead;
       output: Runtime.AgentPendingInteractions;
     };
-    pendingMemories: {
-      mode: 'query';
-      input: {
-        scope: Runtime.MemoryScope;
-        after?: string | null;
-        limit: number;
-      };
-      output: {
-        records: AgentPendingMemoriesOutput_MemoryRecord[];
-        next?: string | null;
-      };
-    };
-    pendingMemoryTargets: {
-      mode: 'query';
-      input: {
-        scope: Runtime.MemoryScope;
-        id: string;
-      };
-      output: {
-        targets: AgentPendingMemoryTargetsOutput_MemoryRecord[];
-        canAccept: boolean;
-      };
-    };
     predictNextMessage: {
       mode: 'mutation';
       input: {
@@ -6202,63 +6094,6 @@ export interface ServiceMethods {
         | Runtime.WorkspacePath
         | {
             absolute: string;
-          };
-    };
-    resolvePendingMemory: {
-      mode: 'mutation';
-      input: {
-        scope: AgentResolvePendingMemoryInput_MemoryScope;
-        id: string;
-        expectedRevision: number;
-        decision: AgentResolvePendingMemoryInput_PendingMemoryDecision;
-      };
-      output:
-        | {
-            kind: 'created';
-            id: string;
-            revision: number;
-          }
-        | {
-            kind: 'revised';
-            id: string;
-            revision: number;
-          }
-        | {
-            kind: 'unresolved';
-            id: string;
-            revision: number;
-          }
-        | {
-            kind: 'retryable';
-            reason: string;
-          }
-        | {
-            kind: 'evidence_added';
-            id: string;
-            revision: number;
-          }
-        | {
-            kind: 'suppressed';
-          }
-        | {
-            kind: 'saved';
-            id: string;
-            revision: number;
-          }
-        | {
-            kind: 'deleted';
-            id: string;
-            revision: number;
-          }
-        | {
-            kind: 'conflict';
-            actual: number;
-          }
-        | {
-            kind: 'not_found';
-          }
-        | {
-            kind: 'invalid_state';
           };
     };
     resolveRevealTarget: {
@@ -9893,38 +9728,6 @@ export interface AgentMemorySectionOutput_MemoryMetadata {
   kind: AgentMemorySectionOutput_MemoryKind;
   statement: AgentMemorySectionOutput_MemoryStatement;
   temporal: AgentMemorySectionOutput_MemoryTemporal;
-}
-export interface AgentPendingMemoriesOutput_MemoryRecord {
-  assertion: number;
-  id: string;
-  revision: number;
-  mode: AgentPendingMemoriesOutput_MemoryMode;
-  state: AgentPendingMemoriesOutput_MemoryState;
-  body: string;
-  metadata: AgentPendingMemoriesOutput_MemoryMetadata;
-  createdAt: number;
-  modifiedAt: number;
-}
-export interface AgentPendingMemoriesOutput_MemoryMetadata {
-  kind: AgentPendingMemoriesOutput_MemoryKind;
-  statement: AgentPendingMemoriesOutput_MemoryStatement;
-  temporal: AgentPendingMemoriesOutput_MemoryTemporal;
-}
-export interface AgentPendingMemoryTargetsOutput_MemoryRecord {
-  assertion: number;
-  id: string;
-  revision: number;
-  mode: AgentPendingMemoryTargetsOutput_MemoryMode;
-  state: AgentPendingMemoryTargetsOutput_MemoryState;
-  body: string;
-  metadata: AgentPendingMemoryTargetsOutput_MemoryMetadata;
-  createdAt: number;
-  modifiedAt: number;
-}
-export interface AgentPendingMemoryTargetsOutput_MemoryMetadata {
-  kind: AgentPendingMemoryTargetsOutput_MemoryKind;
-  statement: AgentPendingMemoryTargetsOutput_MemoryStatement;
-  temporal: AgentPendingMemoryTargetsOutput_MemoryTemporal;
 }
 export interface AgentPrepareCheckpointOutput_AgentHistoryCheckpointHead {
   revision: string;

@@ -186,7 +186,7 @@ fn claim(db: &Connection, owner: &RunOwner) -> Work {
     plan.execute(db).unwrap().value.unwrap()
 }
 
-fn read_messages(db: &Connection, work: &Work) -> Result<Vec<String>, StoreError> {
+fn indexed_guard(db: &Connection, work: &Work) -> Result<Guard, StoreError> {
     let cut = &work.cut;
     let tx = db.unchecked_transaction()?;
     crate::recall::index::catch_up_session_step(
@@ -197,14 +197,17 @@ fn read_messages(db: &Connection, work: &Work) -> Result<Vec<String>, StoreError
         Some(cut.through_sequence),
     )?;
     tx.commit()?;
-    let guard = Guard {
+    Ok(Guard {
         cut: cut.clone(),
         after: work.after,
         automatic: Some(work.source()),
         background_steering_basis: Some(work.permission_basis),
-    };
+    })
+}
+
+fn read_messages(db: &Connection, work: &Work) -> Result<Vec<String>, StoreError> {
     Ok(Page {
-        guard,
+        guard: indexed_guard(db, work)?,
         before: None,
         max_text_bytes: 4096,
     }
@@ -776,4 +779,263 @@ fn check_steering_after_grant_change(initially_enabled: bool) {
         read_messages(&db, &work).unwrap(),
         ["Keep diagrams editable."]
     );
+}
+
+#[test]
+fn legacy_memory_conflicts_are_removed_without_losing_other_extraction_results() {
+    use maka_event_log::migration;
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    let migrations: Vec<_> = maka_event_log::ROOT_MIGRATIONS
+        .iter()
+        .chain(crate::MIGRATIONS)
+        .copied()
+        .collect();
+    let old: Vec<_> = migrations
+        .iter()
+        .copied()
+        .filter(|m| m.version < 97)
+        .collect();
+    migration::run(&db, &old).unwrap();
+    let (_, spec) = admit_message(&db, true);
+    let active = Uuid::new_v4();
+    let pending = Uuid::new_v4();
+    let owner = serde_json::to_string(&spec.owner).unwrap();
+    for (id, state, body) in [
+        (active, "active", "Original preference"),
+        (pending, "unresolved", "Discarded suggestion"),
+    ] {
+        let id = id.to_string();
+        db.execute(
+            "INSERT INTO agent_memories VALUES(?1,'personal',?2,1,1,'auto_recall',?3,1,1)",
+            params![owner, id, state],
+        )
+        .unwrap();
+        db.execute("INSERT INTO agent_memory_versions(namespace,scope,id,revision,body,source,digest,disposition)
+            VALUES(?1,'personal',?2,1,?3,'{}',?3,'current')",params![owner,id,body]).unwrap();
+        db.execute(
+            "INSERT INTO agent_memory_evidence(namespace,scope,id,assertion,source,source_key)
+            VALUES(?1,'personal',?2,1,'{}','source')",
+            params![owner, id],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO agent_memory_relations VALUES(?1,'personal',?2,1,?3,1,'conflict')",
+        params![owner, pending.to_string(), active.to_string()],
+    )
+    .unwrap();
+    let conflict = json!({"kind":"unresolved","id":pending,"revision":1});
+    let created = json!({"kind":"created","id":active,"revision":1});
+    for (after, results) in [(0, json!([conflict])), (1, json!([conflict, created]))] {
+        let result = json!({"kind":"committed","results":results});
+        db.execute("INSERT INTO agent_memory_automatic_receipts(owner,session,after_sequence,through_sequence,outcome,attempts,result)
+            VALUES(?1,?2,?3,?3+1,'saved',1,?4)",params![owner,spec.session_id,after,result.to_string()]).unwrap();
+    }
+    migration::run(&db, &migrations).unwrap();
+    let receipts = Status {
+        owner: spec.owner,
+        session: spec.session_id,
+        master_epoch: 0,
+        before_sequence: None,
+    }
+    .execute(&db)
+    .unwrap()
+    .0
+    .receipts;
+    assert_eq!(receipts.len(), 2);
+    assert!(matches!(receipts[0].outcome, AutomaticMemoryOutcome::Saved));
+    assert!(matches!(receipts[1].outcome, AutomaticMemoryOutcome::Empty));
+    let skipped = json!({"kind":"skipped_conflict"});
+    assert_eq!(
+        json!(receipts[0].result)["results"],
+        json!([skipped, created])
+    );
+    assert_eq!(json!(receipts[1].result)["results"], json!([skipped]));
+    for table in [
+        "agent_memories",
+        "agent_memory_versions",
+        "agent_memory_evidence",
+        "agent_memory_matches",
+        "agent_memory_recall_keys",
+    ] {
+        let ids: Vec<String> = db
+            .prepare(&format!("SELECT id FROM {table}"))
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(ids, [active.to_string()], "{table}");
+    }
+    let count = |sql| db.query_row::<i64, _, _>(sql, [], |r| r.get(0)).unwrap();
+    assert_eq!(count("SELECT count(*) FROM agent_memory_relations"), 0);
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM agent_memory_search WHERE agent_memory_search MATCH 'Discarded'"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM agent_memory_recall_terms WHERE agent_memory_recall_terms MATCH 'Original'"
+        ),
+        1
+    );
+}
+
+#[test]
+fn automatic_conflicts_advance_coverage_without_becoming_candidates() {
+    use crate::memory::{
+        Scope, ScopeBinding,
+        resolution::{Commit, ExtractionGuard, Inspect, Judgment, Relation},
+    };
+    use maka_agent_facts::memory::{MemoryEdit, MemoryWrite};
+    for mixed in [false, true] {
+        let db = open_database(std::path::Path::new(":memory:"));
+        let (run, spec) = admit_message(&db, true);
+        let cut =
+            crate::session_history::capture_at(&db, &spec.owner, &spec.session_id, None).unwrap();
+        let marker = index_checkpoint(&db, run, &spec, 2, &cut);
+        assert!(checkpoint(&db, run, &spec, run, marker, 0, UnixMillis(5)).unwrap());
+        let work = claim(&db, &spec.owner);
+        let scope = Scope {
+            namespace: serde_json::to_string(&spec.owner).unwrap(),
+            location: work.project.clone(),
+            binding: ScopeBinding::Session {
+                id: spec.session_id.clone(),
+                basis: work.permission_basis,
+            },
+        };
+        let inspect = |writes: &Vec<MemoryWrite>| {
+            Inspect {
+                scope: scope.clone(),
+                writes: writes.clone(),
+            }
+            .execute(&db)
+            .unwrap()
+        };
+        let pin = vec![MemoryWrite {
+            edit: MemoryEdit::CreateAlways {
+                body: "Use detailed review notes.".into(),
+                metadata: Default::default(),
+            },
+            evidence: None,
+        }];
+        let snapshot = inspect(&pin);
+        Commit {
+            scope: scope.clone(),
+            source_scopes: vec![],
+            decisions: snapshot.deterministic(&pin).unwrap(),
+            snapshot,
+            writes: pin,
+            operation: Uuid::new_v4(),
+            at: 1,
+        }
+        .execute(&db)
+        .unwrap();
+        let history = indexed_guard(&db, &work).unwrap();
+        let sources = Page {
+            guard: history.clone(),
+            before: None,
+            max_text_bytes: 4096,
+        }
+        .execute(&db)
+        .unwrap()
+        .sources;
+        let propose = |body: &str| MemoryWrite {
+            edit: MemoryEdit::Create {
+                body: body.into(),
+                metadata: Default::default(),
+            },
+            evidence: Some(
+                sources[0]
+                    .reference(&spec.session_id, "Use short review notes.")
+                    .unwrap(),
+            ),
+        };
+        let mut writes = vec![propose("Use short review notes.")];
+        if mixed {
+            writes.push(propose("Document reviews in notes."));
+        }
+        let snapshot = inspect(&writes);
+        assert_eq!(snapshot.candidates.len(), 1);
+        let revision = snapshot.revision;
+        let comparisons = snapshot.comparisons(&writes);
+        let judgments = comparisons
+            .unresolved()
+            .into_iter()
+            .map(|(i, _)| Judgment {
+                relation: if i == 0 {
+                    Relation::Conflict
+                } else {
+                    Relation::Supplement
+                },
+                replacement_quote: None,
+            })
+            .collect();
+        let extraction = ExtractionCommit {
+            guard: ExtractionGuard {
+                history,
+                source: scope.clone(),
+                destination: scope.clone(),
+                destination_revision: Some(revision),
+            },
+            verify_project: Box::new(|| Ok(())),
+            cancellation: CancellationToken::new(),
+            grants: vec![ExtractionGrant::Incidental; writes.len()],
+            plan: Some(Commit {
+                scope: scope.clone(),
+                source_scopes: vec![],
+                writes: writes.clone(),
+                snapshot,
+                decisions: comparisons.complete(judgments).unwrap(),
+                operation: work.operation,
+                at: 6,
+            }),
+        };
+        let commit = WorkCommit {
+            work,
+            extraction,
+            authority: std::sync::Arc::new(()),
+        };
+        let result = commit.execute(&db).unwrap().value;
+        let replay = commit.execute(&db).unwrap();
+        assert!(!replay.changed);
+        assert_eq!(json!(replay.value), json!(result));
+        assert_eq!(
+            json!(result)["results"][0],
+            json!({"kind":"skipped_conflict"})
+        );
+        let after = inspect(&writes);
+        assert_eq!(after.revision, revision + u64::from(mixed));
+        assert_eq!(after.candidates.len(), writes.len());
+        assert!(
+            after
+                .candidates
+                .iter()
+                .all(|r| r.body != "Use short review notes.")
+        );
+        assert!(
+            after
+                .candidates
+                .iter()
+                .any(|r| r.body == "Use detailed review notes.")
+        );
+        let status = Status {
+            owner: spec.owner,
+            session: spec.session_id,
+            master_epoch: 0,
+            before_sequence: None,
+        }
+        .execute(&db)
+        .unwrap()
+        .0;
+        assert_eq!(status.settled_through, cut.through_sequence);
+        assert_eq!(status.receipts.len(), 1);
+        assert!(matches!(
+            (mixed, &status.receipts[0].outcome),
+            (true, AutomaticMemoryOutcome::Saved) | (false, AutomaticMemoryOutcome::Empty)
+        ));
+    }
 }

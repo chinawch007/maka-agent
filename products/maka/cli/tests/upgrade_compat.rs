@@ -1011,6 +1011,30 @@ fn verify_sqlite_integrity_and_migrations(root: &Path) -> BTreeMap<String, Vec<i
                     |row| row.get(0),
                 )
                 .unwrap();
+            if has_runs > 0 && versions.contains(&97) {
+                let retired: bool = conn
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM agent_memories WHERE state='unresolved')
+                        OR EXISTS(SELECT 1 FROM agent_memory_relations WHERE kind='conflict')",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                assert!(
+                    !retired,
+                    "memory conflict candidates survived upgrade in {rel}"
+                );
+                let mut receipts = conn.prepare(
+                    "SELECT result FROM agent_memory_automatic_receipts WHERE result IS NOT NULL",
+                ).unwrap();
+                let mut rows = receipts.query([]).unwrap();
+                while let Some(row) = rows.next().unwrap() {
+                    serde_json::from_str::<maka_agent_facts::memory::MemoryBatchResult>(
+                        row.get_ref(0).unwrap().as_str().unwrap(),
+                    )
+                    .unwrap();
+                }
+            }
             if has_runs > 0 && versions.contains(&72) {
                 // v72 installs an empty preparation journal on old Roots, without
                 // treating any existing Session or inspection archive as activated.
@@ -5367,6 +5391,10 @@ async fn verify_capsule(bin: &Path, capsule_dir: &Path) {
 
         // Post-upgrade SQLite integrity and monotonic migration check.
         let upgraded_migrations = verify_sqlite_integrity_and_migrations(&dirs.root);
+        assert!(
+            upgraded_migrations["runtime-rust.sqlite"].contains(&97),
+            "cold startup must retire pending memory candidates",
+        );
         assert!(
             upgraded_migrations["configuration-rust.sqlite"].contains(&7),
             "cold startup must apply the unified Settings migration",

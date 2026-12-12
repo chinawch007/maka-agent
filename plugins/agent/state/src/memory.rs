@@ -31,7 +31,6 @@ pub mod automatic;
 pub mod extraction;
 mod matching;
 pub(crate) mod migrate_pinned;
-pub mod pending;
 pub mod pinned;
 pub mod reads;
 pub mod recall;
@@ -128,7 +127,6 @@ impl Query for Read {
 }
 pub enum PageFilter {
     Active,
-    Pending,
     Section(MemorySection),
 }
 pub struct Page {
@@ -144,9 +142,8 @@ impl Query for Page {
         if !(1..=101).contains(&self.limit) {
             return Err(invalid("memory page limit"));
         }
-        let pending = matches!(self.filter, PageFilter::Pending);
         let (index, mode) = match self.filter {
-            PageFilter::Active | PageFilter::Pending => ("agent_memories_active", ""),
+            PageFilter::Active => ("agent_memories_active", ""),
             PageFilter::Section(MemorySection::Always) => {
                 ("agent_memories_mode", "AND m.mode='user_always'")
             }
@@ -159,7 +156,7 @@ impl Query for Page {
              FROM agent_memories m INDEXED BY {index}
              CROSS JOIN agent_memory_versions v
                ON (v.namespace,v.scope,v.id,v.revision)=(m.namespace,m.scope,m.id,m.assertion)
-             WHERE m.namespace=?1 AND m.scope=?2 AND m.state=?5 AND m.id>?3 {mode}
+             WHERE m.namespace=?1 AND m.scope=?2 AND m.state='active' AND m.id>?3 {mode}
              ORDER BY m.id LIMIT ?4"
         ))?;
         let mut rows = statement.query(params![
@@ -167,28 +164,22 @@ impl Query for Page {
             self.scope.location,
             self.after.map(|id| id.0.to_string()).unwrap_or_default(),
             self.limit,
-            if pending { "unresolved" } else { "active" }
         ])?;
-        let state = if pending {
-            MemoryState::Unresolved
-        } else {
-            MemoryState::Active
-        };
         let mut records = Vec::new();
         while let Some(row) = rows.next()? {
-            records.push(page_record(row, state)?);
+            records.push(page_record(row)?);
         }
         Ok(records)
     }
 }
 
-fn page_record(row: &rusqlite::Row<'_>, state: MemoryState) -> Result<MemoryRecord, StoreError> {
+fn page_record(row: &rusqlite::Row<'_>) -> Result<MemoryRecord, StoreError> {
     let id = row.get::<_, String>(0)?;
     Ok(MemoryRecord {
         id: MemoryId(uuid::Uuid::parse_str(&id).map_err(|e| invalid(e.to_string()))?),
         revision: revision_value(row.get(1)?)?,
         mode: serde_json::from_value(serde_json::Value::String(row.get(2)?))?,
-        state,
+        state: MemoryState::Active,
         body: row.get(3)?,
         created_at: row.get(4)?,
         modified_at: row.get(5)?,

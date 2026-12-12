@@ -355,10 +355,7 @@ export const activate: UiModule<JSX.Element>['activate'] = (context) => {
   operations.onRecovered(async (original, value) => {
     if (original.endpoint === 'agent' && original.method === 'updateGlobalInstructions')
       await general.recovered(value);
-    else if (
-      original.endpoint === 'agent' &&
-      ['changeMemory', 'resolvePendingMemory'].includes(original.method)
-    )
+    else if (original.endpoint === 'agent' && original.method === 'changeMemory')
       await memory.recovered(value);
     else if (original.endpoint === 'agent' && ['saveRole', 'deleteRole'].includes(original.method))
       await roles.recovered(value);

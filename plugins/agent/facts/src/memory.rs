@@ -43,7 +43,6 @@ pub enum MemorySection {
 #[serde(rename_all = "snake_case")]
 pub enum MemoryState {
     Active,
-    Unresolved,
     Suppressed,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -128,28 +127,6 @@ pub struct MemoryRecord {
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PendingMemoryTargets {
-    pub targets: Vec<MemoryRecord>,
-    pub can_accept: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(
-    tag = "kind",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum PendingMemoryDecision {
-    Accept {
-        target_id: MemoryId,
-        expected_target_revision: MemoryRevision,
-    },
-    Ignore,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryVersion {
     pub revision: MemoryRevision,
     pub body: String,
@@ -223,10 +200,7 @@ pub enum MemoryResult {
         id: MemoryId,
         revision: MemoryRevision,
     },
-    Unresolved {
-        id: MemoryId,
-        revision: MemoryRevision,
-    },
+    SkippedConflict,
     Retryable {
         reason: String,
     },

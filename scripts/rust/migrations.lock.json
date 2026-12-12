@@ -381,6 +381,10 @@
       "plugins/agent/state/migrations/0096_artifact_media_kinds.sql": {
         "version": 96,
         "sha384": "ba4c61fc54b277a2846b1cf81e2e0320e77b0c2fdded82db45a247137a58f76319f834ea6f6e20f8a033ad4e984cc755"
+      },
+      "plugins/agent/state/migrations/0097_retire_pending_memories.sql": {
+        "version": 97,
+        "sha384": "7a169b9351b66afdb2eca0575c094d9a6175d18d7a1bdf90b749e330b0f3a1682b8633a64f6fab711e1f94ab21c98258"
       }
     },
     "checkpoint-repository": {
