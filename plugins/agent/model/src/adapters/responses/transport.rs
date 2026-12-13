@@ -29,6 +29,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 
 type Result<T> = std::result::Result<T, super::Error>;
+mod benchmark;
 mod cache;
 mod connect;
 mod frame;
@@ -40,7 +41,7 @@ pub use shared::Shared;
 /// Ephemeral connection reuse, scoped to one sequential Turn. Clones are leases,
 /// not history owners; dropping the final lease closes any idle socket.
 #[derive(Clone, Default)]
-pub struct ResponsesLane(Arc<Mutex<Lane>>);
+pub struct ResponsesLane(Arc<Mutex<Lane>>, benchmark::Slot);
 
 #[derive(Default)]
 enum Lane {
@@ -145,7 +146,17 @@ impl Drop for PrimaryLease {
     }
 }
 
+enum Sample {
+    Ordinary,
+    Parent {
+        native: bool,
+        properties: serde_json::Value,
+    },
+    Continuation,
+}
 struct Active {
+    sample: Sample,
+    first: Option<String>,
     connection: Idle,
     lease: PrimaryLease,
 }
@@ -192,14 +203,50 @@ impl Exchange {
         &self,
         url: String,
         headers: BTreeMap<String, String>,
-        body: RequestBody,
+        mut body: RequestBody,
     ) -> Result<Option<RequestBody>> {
         let mut active = self.active.lock().await;
         if active.is_some() {
             return Err(error("Responses WebSocket request already active"));
         }
         let Some((lease, mut idle)) = self.lane.acquire()? else {
+            if std::env::var_os("MAKA_STEER_BENCH").is_some() {
+                benchmark::report(serde_json::json!({"event":"fallback_blocked"}));
+                return Err(super::Error::Invalid("benchmark requires WebSocket".into()));
+            }
             return Ok(Some(Prepared::new(body, None)?.full));
+        };
+        let dispatch = self.lane.1.dispatch(&mut body).await?;
+        let sample = match dispatch {
+            benchmark::Dispatch::Ordinary => Sample::Ordinary,
+            benchmark::Dispatch::Parent { native, properties } => {
+                Sample::Parent { native, properties }
+            }
+            benchmark::Dispatch::Replay => Sample::Continuation,
+            benchmark::Dispatch::Steer {
+                connection,
+                parent,
+                input,
+            } => {
+                if connection.url != url
+                    || connection.headers != headers
+                    || connection.network != self.network.identity()
+                {
+                    benchmark::report(
+                        serde_json::json!({"event":"route_changed","url":connection.url!=url,"headers":connection.headers!=headers,"network":connection.network!=self.network.identity()}),
+                    );
+                    return Err(super::Error::Invalid("benchmark connection changed".into()));
+                }
+                let first =
+                    benchmark::submit(self.network.as_ref(), &connection, &parent, input).await?;
+                *active = Some(Active {
+                    connection,
+                    lease,
+                    sample: Sample::Continuation,
+                    first: Some(first),
+                });
+                return Ok(None);
+            }
         };
         // Reconstruct before rejecting an old socket: store:false state cannot
         // be recovered by carrying its response id to another connection.
@@ -234,6 +281,19 @@ impl Exchange {
             &prepared.full
         };
         let text = body.clone().websocket();
+        let counter = (!matches!(sample, Sample::Ordinary))
+            .then(|| Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let text: maka_agent_ports::model::TextStream = if let Some(counter) = &counter {
+            use futures_util::StreamExt;
+            let counter = counter.clone();
+            Box::pin(text.inspect(move |item| {
+                if let Ok(bytes) = item {
+                    counter.fetch_add(bytes.len(), std::sync::atomic::Ordering::Relaxed);
+                }
+            }))
+        } else {
+            text
+        };
         self.network
             .send_text(connection.socket.clone(), text)
             .await
@@ -258,15 +318,34 @@ impl Exchange {
                 }
             })?;
         connection.baseline = Some(prepared.cache());
-        *active = Some(Active { connection, lease });
+        if let Some(counter) = counter {
+            benchmark::report(
+                serde_json::json!({"event":"create","bytes":counter.load(std::sync::atomic::Ordering::Relaxed),"reuse":reuse}),
+            );
+        }
+        *active = Some(Active {
+            connection,
+            lease,
+            sample,
+            first: None,
+        });
         Ok(None)
     }
 
     pub async fn next(&self) -> Result<Option<String>> {
         let mut active = self.active.lock().await;
-        let Some(Active { connection, .. }) = active.as_mut() else {
+        let Some(Active {
+            connection,
+            sample,
+            first,
+            ..
+        }) = active.as_mut()
+        else {
             return Ok(None);
         };
+        if let Some(frame) = first.take() {
+            return Ok(Some(frame));
+        }
         let result = tokio::select! {
             biased;
             _ = self.cancellation.cancelled() => Err(ReadError::Cancelled),
@@ -274,10 +353,37 @@ impl Exchange {
         };
         match result {
             Ok((text, terminal, reusable, event)) => {
+                if !matches!(sample, Sample::Ordinary) {
+                    let response = &event["response"];
+                    if event["type"] == "response.created" {
+                        let id = response["id"].as_str().ok_or_else(|| {
+                            super::Error::Invalid("missing benchmark response id".into())
+                        })?;
+                        let name = if let Sample::Parent { native, properties } = sample {
+                            if *native {
+                                self.lane.1.hold(connection, id, properties.take());
+                            }
+                            "created"
+                        } else {
+                            "replay_created"
+                        };
+                        benchmark::report(
+                            serde_json::json!({"event":name,"model":response["model"]}),
+                        );
+                    } else if terminal {
+                        if matches!(sample, Sample::Parent { .. }) {
+                            self.lane.1.retire();
+                        }
+                        benchmark::report(
+                            serde_json::json!({"event":"end","kind":event["type"],"usage":response["usage"], "code":event["error"]["code"]}),
+                        );
+                    }
+                }
                 if terminal {
                     let Active {
                         mut connection,
                         lease,
+                        ..
                     } = active.take().expect("active Responses exchange");
                     connection.baseline = connection
                         .baseline

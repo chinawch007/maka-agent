@@ -35,7 +35,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(crate) struct RequestBody {
     pub properties: Value,
-    prompt: Prompt,
+    pub(super) prompt: Prompt,
     pub skip: usize,
     config: Arc<Config>,
 }

@@ -547,3 +547,5 @@ if (import.meta.main || process.argv.includes('--maka-ipc')) {
     process.exitCode = 1;
   }
 }
+
+export { withSocket, opening, expectReply, hostCalls, readWork };
